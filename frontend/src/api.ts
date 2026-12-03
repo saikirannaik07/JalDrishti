@@ -8,7 +8,7 @@ import type {
   UserAccount,
 } from "./types";
 
-const TOKEN_KEY = "jaldrishti_auth_token";
+const TOKEN_KEY = "hydrowatch_auth_token";
 
 export function getStoredToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -47,12 +47,6 @@ async function parseJson<T>(res: Response): Promise<T> {
     throw err;
   }
   return data as T;
-}
-
-export async function fetchDemoAccounts(): Promise<UserAccount[]> {
-  const res = await fetch("/api/auth/demo-accounts");
-  const data = await parseJson<{ accounts: UserAccount[] }>(res);
-  return data.accounts;
 }
 
 export async function loginAccount(

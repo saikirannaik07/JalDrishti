@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { submitWorkProof, verifyWorkDecision } from "../api";
 import type { CitizenComplaint } from "../types";
+import { AiVerificationCard } from "./AiVerificationCard";
 
 interface OfficerWorkProofModalProps {
   complaint: CitizenComplaint | null;
@@ -19,9 +20,10 @@ interface OfficerWorkProofModalProps {
 }
 
 const OFFICER_TEST_PHOTOS = [
-  { file: "bellandur_work_done_geotagged.jpg", label: "Bellandur Proof (Valid GPS + Current Time)" },
-  { file: "varthur_work_done_geotagged.jpg", label: "Varthur Proof (Valid GPS + Current Time)" },
-  { file: "no_gps_photo.jpg", label: "No-GPS Test Photo (Expect 422 Rejection)" },
+  { file: "varthur_weeds_after_geotagged.jpg", label: "Varthur Lake (Weeds Cleared) — After - Officer Proof" },
+  { file: "chikkabellandur_sewage_after_geotagged.jpg", label: "Chikkabellandur Tank (Outlet Cleared) — After - Officer Proof" },
+  { file: "bellandur_sewage_after_geotagged.jpg", label: "Bellandur Lake (Shoreline Restored) — After - Officer Proof" },
+  { file: "no_gps_photo.jpg", label: "No GPS Test (Expect 422 Rejection)" },
 ];
 
 export function OfficerWorkProofModal({
@@ -117,10 +119,7 @@ export function OfficerWorkProofModal({
           <div className="info-banner-sky">
             <ShieldCheck size={16} />
             <div>
-              <strong>Automated Verification Gate:</strong> Proof photo must contain EXIF GPS within{" "}
-              <strong>500 m</strong> of {complaint?.lake_name ?? "the target lake"} and a timestamp
-              not earlier than the citizen complaint. Passing sends the ticket to{" "}
-              <strong>Pending Verification</strong> for Citizen / Supervisor sign-off.
+              <strong>EXIF Gate:</strong> Requires GPS &le; 500 m of {complaint?.lake_name ?? "lake"} and timestamp &ge; complaint date.
             </div>
           </div>
 
@@ -337,6 +336,14 @@ export function CitizenSupervisorVerifyModal({
                 <p className="verify-note">{complaint.proof_note ?? "—"}</p>
               </div>
             </div>
+
+            <AiVerificationCard
+              verdict={complaint.ai_verdict}
+              confidence={complaint.ai_confidence}
+              summary={complaint.ai_summary}
+              provider={complaint.ai_provider}
+              checks={complaint.ai_checks}
+            />
 
             <label className="field-label">
               Rejection Reason (required only if rejecting &amp; reopening)

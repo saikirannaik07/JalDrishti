@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Search } from "lucide-react";
+import { Download, Search } from "lucide-react";
 import type { LakeSummary } from "../types";
 import type { QueueFilter } from "./HeaderKpiStrip";
 
@@ -22,8 +22,8 @@ const FILTER_OPTIONS: { id: QueueFilter; label: string }[] = [
 
 function getThreatTier(score: number, status: LakeSummary["verification_status"]): string {
   if (status === "False Alarm") return "tier-slate";
-  if (score >= 50) return "tier-red";
-  if (score >= 25) return "tier-amber";
+  if (score >= 24) return "tier-red";
+  if (score >= 14) return "tier-amber";
   return "tier-emerald";
 }
 
@@ -68,18 +68,28 @@ export function PriorityQueue({
         <div>
           <h2>&ldquo;Inspect First&rdquo; Priority Queue</h2>
           <p className="panel-sub">
-            Ranked by Threat Score (water loss, shore NDBI, weeds, complaints, survey age)
+            Ranked by water loss, weeds, shore NDBI, complaints &amp; survey age
           </p>
         </div>
-        <div className="search-box">
-          <Search size={14} className="search-icon" />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter name, ID, zone..."
-            aria-label="Filter lakes by name, ID, or zone"
-          />
+        <div className="queue-header-tools">
+          <div className="search-box">
+            <Search size={14} className="search-icon" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filter name, ID, zone..."
+              aria-label="Filter lakes by name, ID, or zone"
+            />
+          </div>
+          <a
+            className="btn-xs btn-xs-outline"
+            href="/api/priority-queue/csv"
+            download="hydrowatch_priority_queue.csv"
+          >
+            <Download size={12} />
+            <span>CSV</span>
+          </a>
         </div>
       </div>
 

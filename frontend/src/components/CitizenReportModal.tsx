@@ -27,11 +27,10 @@ const CATEGORIES = [
 ];
 
 const SAMPLE_CITIZEN_EVIDENCE = [
-  { file: "bellandur_sewage_geotagged.jpg", label: "Bellandur Lake — Sewage Inflow (EXIF GPS)" },
-  { file: "bellandur_weeds_geotagged.jpg", label: "Bellandur Lake — Weed Choking (2nd Issue)" },
-  { file: "varthur_encroachment_geotagged.jpg", label: "Varthur Lake — Encroachment (EXIF GPS)" },
-  { file: "sankey_fence_geotagged.jpg", label: "Sankey Tank — Broken Fence (EXIF GPS)" },
-  { file: "no_gps_photo.jpg", label: "No-GPS Test Photo (Expect 422 Rejection)" },
+  { file: "varthur_weeds_before_geotagged.jpg", label: "Varthur Lake (Weed Choking) — Before - Citizen Report" },
+  { file: "chikkabellandur_sewage_before_geotagged.jpg", label: "Chikkabellandur Tank (Sewage/Trash) — Before - Citizen Report" },
+  { file: "bellandur_sewage_before_geotagged.jpg", label: "Bellandur Lake (Storm Drain Sewage) — Before - Citizen Report" },
+  { file: "no_gps_photo.jpg", label: "No GPS Test (Expect 422 Rejection)" },
 ];
 
 export function CitizenReportModal({
@@ -164,10 +163,7 @@ export function CitizenReportModal({
           <div className="info-banner-sky">
             <ShieldCheck size={16} />
             <div>
-              <strong>Geotagged Evidence Only:</strong> Manual coordinate entry is disabled to
-              prevent spoofed reports. GPS is extracted automatically from your photo&apos;s EXIF
-              metadata and routed to the responsible department (7-day SLA). Multiple distinct
-              issue categories can be submitted for the same lake.
+              <strong>EXIF GPS Only:</strong> Location is extracted directly from your photo (&le; 500 m match · 7-day SLA).
             </div>
           </div>
 

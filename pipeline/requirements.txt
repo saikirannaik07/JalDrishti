@@ -4,6 +4,8 @@ shapely
 rasterio
 pandas
 pillow
+piexif
+exifread
 requests
 pystac-client
 planetary-computer

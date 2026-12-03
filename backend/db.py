@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import shutil
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -21,16 +22,18 @@ from geo_utils import (
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_JSON_PATH = ROOT_DIR / "data" / "lakes_data.json"
+SAMPLE_EVIDENCE_DIR = ROOT_DIR / "data" / "sample_evidence"
+UPLOADS_DIR = Path(__file__).resolve().parent / "uploads"
 DB_PATH = Path(__file__).resolve().parent / "registry.db"
 
 DEMO_ACCOUNTS = [
-    ("citizen@jaldrishti.in", "demo123", "Ananya Rao", "Citizen", None),
-    ("officer.bbmp@jaldrishti.in", "demo123", "Officer R. Karthik", "Officer", "BBMP Lakes"),
-    ("officer.bwssb@jaldrishti.in", "demo123", "Officer M. Deepa", "Officer", "BWSSB"),
-    ("officer.revenue@jaldrishti.in", "demo123", "Officer S. Prasad", "Officer", "Revenue Dept"),
-    ("officer.kspcb@jaldrishti.in", "demo123", "Officer V. Nair", "Officer", "KSPCB"),
-    ("supervisor@jaldrishti.in", "demo123", "Chief Lake Commissioner", "Supervisor", None),
-    ("ngo@jaldrishti.in", "demo123", "Bengaluru Lake Watch", "NGO", None),
+    ("citizen@hydrowatch.in", "demo123", "Ananya Rao", "Citizen", None),
+    ("officer.bbmp@hydrowatch.in", "demo123", "Officer R. Karthik", "Officer", "BBMP Lakes"),
+    ("officer.bwssb@hydrowatch.in", "demo123", "Officer M. Deepa", "Officer", "BWSSB"),
+    ("officer.revenue@hydrowatch.in", "demo123", "Officer S. Prasad", "Officer", "Revenue Dept"),
+    ("officer.kspcb@hydrowatch.in", "demo123", "Officer V. Nair", "Officer", "KSPCB"),
+    ("supervisor@hydrowatch.in", "demo123", "Chief Lake Commissioner", "Supervisor", None),
+    ("ngo@hydrowatch.in", "demo123", "Bengaluru Lake Watch", "NGO", None),
 ]
 
 
@@ -117,6 +120,11 @@ def init_db() -> None:
                 proof_submitted_by TEXT,
                 proof_submitted_at TEXT,
                 auto_verified INTEGER NOT NULL DEFAULT 0,
+                ai_verdict TEXT,
+                ai_confidence INTEGER,
+                ai_summary TEXT,
+                ai_checks_json TEXT,
+                ai_provider TEXT,
                 verified_by_name TEXT,
                 verified_by_role TEXT,
                 verified_at TEXT,
@@ -142,6 +150,10 @@ def init_db() -> None:
                 outcome TEXT NOT NULL,
                 officer_name TEXT NOT NULL,
                 note TEXT NOT NULL,
+                ai_verdict TEXT,
+                ai_confidence INTEGER,
+                ai_summary TEXT,
+                ai_provider TEXT,
                 inspected_at TEXT NOT NULL,
                 FOREIGN KEY (lake_id) REFERENCES lakes(lake_id)
             );
@@ -169,6 +181,17 @@ def _seed_users(conn: sqlite3.Connection) -> None:
             (email, generate_password_hash(pwd), name, role, dept),
         )
     conn.commit()
+
+
+def _copy_seed_photo(src_name: str | None, dest_name: str | None) -> str | None:
+    if not src_name or not dest_name:
+        return None
+    src_path = SAMPLE_EVIDENCE_DIR / src_name
+    if not src_path.exists():
+        return None
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src_path, UPLOADS_DIR / dest_name)
+    return dest_name
 
 
 def _seed_lakes_and_complaints(conn: sqlite3.Connection) -> None:
@@ -211,73 +234,123 @@ def _seed_lakes_and_complaints(conn: sqlite3.Connection) -> None:
         )
 
     citizen_row = conn.execute(
-        "SELECT id, name FROM users WHERE email = ?", ("citizen@jaldrishti.in",)
+        "SELECT id, name FROM users WHERE email = ?", ("citizen@hydrowatch.in",)
     ).fetchone()
     citizen_id = int(citizen_row["id"]) if citizen_row else None
     citizen_name = str(citizen_row["name"]) if citizen_row else "Ananya Rao"
 
     now = _utc_now()
 
-    # 4 recent complaints + 2 unactioned 9-10 day old complaints positioned at real OSM representative_point()
     seed_specs = [
-        (
-            "BLR_001",
-            "Sewage Inflow",
-            "Heavy foam and untreated sewage discharge observed at Bellandur eastern inflow channel.",
-            "Open",
-            2,
-        ),
-        (
-            "BLR_002",
-            "Weed Choking",
-            "Dense water hyacinth mat covering Varthur Lake outlet weir and restricting flow.",
-            "Open",
-            3,
-        ),
-        (
-            "BLR_010",
-            "Suspected Encroachment",
-            "Earthmoving trucks and fresh mud leveling observed along Panathur Lake western bund.",
-            "Assigned",
-            4,
-        ),
-        (
-            "BLR_012",
-            "Garbage Dumping",
-            "Construction rubble and plastic waste dumped near Chikkabellandur/Deverabisanahalli edge.",
-            "Open",
-            1,
-        ),
+        # Pair 1: Varthur Lake (BLR_002) — Pending Verification with Before + After photos ready for sign-off
+        {
+            "lake_id": "BLR_002",
+            "category": "Weed Choking",
+            "note": "Dense water hyacinth mat and plastic trash accumulating near Varthur shoreline.",
+            "status": "Pending Verification",
+            "days_ago": 3,
+            "before_src": "varthur_weeds_before_geotagged.jpg",
+            "before_dest": "seed_varthur_weeds_before.jpg",
+            "after_src": "varthur_weeds_after_geotagged.jpg",
+            "after_dest": "seed_varthur_weeds_after.jpg",
+            "proof_submitted_by": "Officer R. Karthik",
+            "proof_note": "Cleared floating hyacinth mats and removed shoreline plastic debris along Varthur Lake.",
+            "ai_verdict": "Verified",
+            "ai_confidence": 92,
+            "ai_summary": "Visual comparison confirms dense water hyacinth mats and bank plastics were removed along the Varthur Lake edge, leaving open water clear.",
+            "ai_checks": [
+                {"label": "Visual Remediation Detected", "passed": True, "detail": "Hyacinth cover and foreground litter absent in completion proof."},
+                {"label": "Location/Scene Consistency", "passed": True, "detail": "Background skyline, shoreline rock slope, and trees match original complaint."},
+                {"label": "Photo Authenticity / Not Duplicate", "passed": True, "detail": "Distinct timestamped EXIF JPEG within 0.0 m of BLR_002 polygon."},
+            ],
+        },
+        # Pair 2: Chikkabellandur Tank (BLR_012) — Open sewage + garbage issue ready for BWSSB proof upload
+        {
+            "lake_id": "BLR_012",
+            "category": "Sewage Inflow",
+            "note": "Heavy white sewage foam and dumped waste along Chikkabellandur Tank outlet weir.",
+            "status": "Open",
+            "days_ago": 2,
+            "before_src": "chikkabellandur_sewage_before_geotagged.jpg",
+            "before_dest": "seed_chikkabellandur_sewage_before.jpg",
+        },
+        # Pair 3: Bellandur Lake (BLR_001) — Resolved storm drain repair (keeps BLR_001 + Sewage Inflow open for live Citizen demo)
+        {
+            "lake_id": "BLR_001",
+            "category": "Sewage Inflow",
+            "note": "Untreated storm drain pipe discharging sewage and foam into Bellandur eastern edge.",
+            "status": "Resolved",
+            "days_ago": 6,
+            "before_src": "bellandur_sewage_before_geotagged.jpg",
+            "before_dest": "seed_bellandur_sewage_before.jpg",
+            "after_src": "bellandur_sewage_after_geotagged.jpg",
+            "after_dest": "seed_bellandur_sewage_after.jpg",
+            "proof_submitted_by": "Officer M. Deepa",
+            "proof_note": "Sealed unauthorized storm drain pipe and skimmed surface sewage foam along Bellandur shore.",
+            "verified_by_name": citizen_name,
+            "verified_by_role": "Citizen",
+            "ai_verdict": "Verified",
+            "ai_confidence": 94,
+            "ai_summary": "Discharge pipe and surface foam visible in the original evidence are removed, showing clear shoreline water in the verified proof.",
+            "ai_checks": [
+                {"label": "Visual Remediation Detected", "passed": True, "detail": "Sewage plume and active pipe inflow eliminated."},
+                {"label": "Location/Scene Consistency", "passed": True, "detail": "Opposite skyline and green bank contour match Bellandur east edge."},
+                {"label": "Photo Authenticity / Not Duplicate", "passed": True, "detail": "Verified EXIF GPS 12.936857, 77.671951 inside BLR_001."},
+            ],
+        },
+        {
+            "lake_id": "BLR_010",
+            "category": "Suspected Encroachment",
+            "note": "Earthmoving trucks and fresh mud leveling observed along Panathur Lake western bund.",
+            "status": "Assigned",
+            "days_ago": 4,
+        },
         # Two 9-10 day old unactioned Open complaints -> immediately auto-escalated on first run
-        (
-            "BLR_011",
-            "Sewage Inflow",
-            "Untreated residential wastewater seeping into Doddakannelli Lake northern feeder drain (unactioned > 9 days).",
-            "Open",
-            9,
-        ),
-        (
-            "BLR_014",
-            "Suspected Encroachment",
-            "Temporary fencing and debris backfill encroaching into peripheral tank buffer (unactioned > 10 days).",
-            "Open",
-            10,
-        ),
+        {
+            "lake_id": "BLR_011",
+            "category": "Sewage Inflow",
+            "note": "Untreated residential wastewater seeping into Doddakannelli Lake northern feeder drain (unactioned > 9 days).",
+            "status": "Open",
+            "days_ago": 9,
+        },
+        {
+            "lake_id": "BLR_014",
+            "category": "Suspected Encroachment",
+            "note": "Temporary fencing and debris backfill encroaching into peripheral tank buffer (unactioned > 10 days).",
+            "status": "Open",
+            "days_ago": 10,
+        },
     ]
 
-    for lake_id, category, note, status, days_ago in seed_specs:
+    for spec in seed_specs:
+        lake_id = spec["lake_id"]
+        category = spec["category"]
+        note = spec["note"]
+        status = spec["status"]
+        days_ago = spec["days_ago"]
         lake_obj = lakes_by_id[lake_id]
         lat, lng = representative_wgs84_point(lake_obj["geometry"])
         primary_dept, backup_dept = route_departments(category)
-        created_iso = _iso_z(now - timedelta(days=days_ago))
+        created_dt = now - timedelta(days=days_ago)
+        created_iso = _iso_z(created_dt)
+
+        photo_filename = _copy_seed_photo(spec.get("before_src"), spec.get("before_dest"))
+        proof_filename = _copy_seed_photo(spec.get("after_src"), spec.get("after_dest"))
+        has_proof = proof_filename is not None
+        proof_submitted_iso = _iso_z(now - timedelta(days=max(0, days_ago - 2), hours=4)) if has_proof else None
+        verified_iso = _iso_z(now - timedelta(days=max(0, days_ago - 3))) if status == "Resolved" else None
 
         cursor = conn.execute(
             """
             INSERT INTO complaints (
                 lake_id, reporter_user_id, reporter_name, category, note, status,
                 primary_department, backup_department, forwarded_department,
-                lat, lng, distance_m, coord_source, photo_filename, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0.0, 'exif', NULL, ?)
+                lat, lng, distance_m, coord_source, photo_filename,
+                proof_photo_filename, proof_lat, proof_lng, proof_distance_m,
+                proof_note, proof_submitted_by, proof_submitted_at, auto_verified,
+                ai_verdict, ai_confidence, ai_summary, ai_checks_json, ai_provider,
+                verified_by_name, verified_by_role, verified_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0.0, 'exif', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 lake_id,
@@ -290,6 +363,23 @@ def _seed_lakes_and_complaints(conn: sqlite3.Connection) -> None:
                 backup_dept,
                 lat,
                 lng,
+                photo_filename,
+                proof_filename,
+                lat if has_proof else None,
+                lng if has_proof else None,
+                0.0 if has_proof else None,
+                spec.get("proof_note"),
+                spec.get("proof_submitted_by"),
+                proof_submitted_iso,
+                1 if has_proof else 0,
+                spec.get("ai_verdict"),
+                spec.get("ai_confidence"),
+                spec.get("ai_summary"),
+                json.dumps(spec["ai_checks"]) if spec.get("ai_checks") else None,
+                "local-fallback" if has_proof else None,
+                spec.get("verified_by_name"),
+                spec.get("verified_by_role"),
+                verified_iso,
                 created_iso,
             ),
         )
@@ -306,6 +396,32 @@ def _seed_lakes_and_complaints(conn: sqlite3.Connection) -> None:
                 created_iso,
             ),
         )
+        if has_proof:
+            conn.execute(
+                """
+                INSERT INTO complaint_audit_logs (complaint_id, action, actor_name, actor_role, detail, created_at)
+                VALUES (?, 'WORK_SUBMITTED', ?, 'Officer', ?, ?)
+                """,
+                (
+                    cid,
+                    str(spec.get("proof_submitted_by") or primary_dept),
+                    f"Uploaded EXIF-verified completion proof (0.0 m from shore). AI verdict: {spec.get('ai_verdict')} ({spec.get('ai_confidence')}%).",
+                    proof_submitted_iso,
+                ),
+            )
+        if status == "Resolved":
+            conn.execute(
+                """
+                INSERT INTO complaint_audit_logs (complaint_id, action, actor_name, actor_role, detail, created_at)
+                VALUES (?, 'RESOLVED', ?, 'Citizen', ?, ?)
+                """,
+                (
+                    cid,
+                    str(spec.get("verified_by_name") or citizen_name),
+                    "Verified cleanup proof photos and closed complaint.",
+                    verified_iso,
+                ),
+            )
 
     conn.commit()
 
@@ -520,6 +636,11 @@ def _row_to_complaint_dict(
         "proof_submitted_by": row["proof_submitted_by"],
         "proof_submitted_at": row["proof_submitted_at"],
         "auto_verified": bool(row["auto_verified"]),
+        "ai_verdict": row["ai_verdict"],
+        "ai_confidence": int(row["ai_confidence"]) if row["ai_confidence"] is not None else None,
+        "ai_summary": row["ai_summary"],
+        "ai_checks": json.loads(row["ai_checks_json"]) if row["ai_checks_json"] else [],
+        "ai_provider": row["ai_provider"],
         "verified_by_name": row["verified_by_name"],
         "verified_by_role": row["verified_by_role"],
         "verified_at": row["verified_at"],
@@ -529,15 +650,36 @@ def _row_to_complaint_dict(
     }
 
 
-def _row_to_inspection_dict(row: sqlite3.Row) -> dict[str, Any]:
+def _row_to_inspection_dict(
+    row: sqlite3.Row,
+    lake_name_map: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    lid = row["lake_id"]
     return {
         "id": int(row["id"]),
-        "lake_id": row["lake_id"],
+        "lake_id": lid,
+        "lake_name": (lake_name_map or {}).get(lid, lid),
         "outcome": row["outcome"],
         "officer_name": row["officer_name"],
         "note": row["note"],
+        "ai_verdict": row["ai_verdict"],
+        "ai_confidence": int(row["ai_confidence"]) if row["ai_confidence"] is not None else None,
+        "ai_summary": row["ai_summary"],
+        "ai_provider": row["ai_provider"],
         "inspected_at": row["inspected_at"],
     }
+
+
+def list_recent_inspections(limit: int = 12) -> list[dict[str, Any]]:
+    with get_connection() as conn:
+        lake_name_map = {
+            r["lake_id"]: r["name"]
+            for r in conn.execute("SELECT lake_id, name FROM lakes").fetchall()
+        }
+        rows = conn.execute(
+            "SELECT * FROM inspections ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [_row_to_inspection_dict(r, lake_name_map) for r in rows]
 
 
 def _fetch_audit_map(conn: sqlite3.Connection) -> dict[int, list[dict[str, Any]]]:
@@ -784,8 +926,15 @@ def submit_work_proof(
     proof_note: str,
     officer_name: str,
     officer_dept: str,
+    ai_result: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     now_iso = _iso_z(_utc_now())
+    ai_verdict = ai_result.get("verdict") if ai_result else None
+    ai_confidence = ai_result.get("confidence") if ai_result else None
+    ai_summary = ai_result.get("summary") if ai_result else None
+    ai_checks_json = json.dumps(ai_result.get("checks", [])) if ai_result else None
+    ai_provider = ai_result.get("provider") if ai_result else None
+
     with get_connection() as conn:
         row = conn.execute("SELECT id FROM complaints WHERE id = ?", (complaint_id,)).fetchone()
         if not row:
@@ -801,7 +950,12 @@ def submit_work_proof(
                 proof_note = ?,
                 proof_submitted_by = ?,
                 proof_submitted_at = ?,
-                auto_verified = 1
+                auto_verified = 1,
+                ai_verdict = ?,
+                ai_confidence = ?,
+                ai_summary = ?,
+                ai_checks_json = ?,
+                ai_provider = ?
             WHERE id = ?
             """,
             (
@@ -812,9 +966,15 @@ def submit_work_proof(
                 proof_note,
                 f"{officer_name} ({officer_dept})",
                 now_iso,
+                ai_verdict,
+                ai_confidence,
+                ai_summary,
+                ai_checks_json,
+                ai_provider,
                 complaint_id,
             ),
         )
+        ai_tag = f" AI: {ai_verdict} ({ai_confidence}% via {ai_provider})." if ai_verdict else ""
         conn.execute(
             """
             INSERT INTO complaint_audit_logs (complaint_id, action, actor_name, actor_role, detail, created_at)
@@ -823,7 +983,7 @@ def submit_work_proof(
             (
                 complaint_id,
                 f"{officer_name} ({officer_dept})",
-                f"Uploaded geotagged completion proof ({proof_distance_m} m from lake; auto-verified GPS & timestamp). Status -> Pending Verification. Note: {proof_note}",
+                f"Uploaded geotagged completion proof ({proof_distance_m} m from lake; auto-verified GPS & timestamp).{ai_tag} Status -> Pending Verification. Note: {proof_note}",
                 now_iso,
             ),
         )
@@ -903,9 +1063,14 @@ def record_inspection(
     outcome: str,
     officer_name: str,
     note: str,
+    ai_result: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     now_iso = _iso_z(_utc_now())
     today_str = _utc_now().strftime("%Y-%m-%d")
+    ai_verdict = ai_result.get("verdict") if ai_result else None
+    ai_confidence = ai_result.get("confidence") if ai_result else None
+    ai_summary = ai_result.get("summary") if ai_result else None
+    ai_provider = ai_result.get("provider") if ai_result else None
 
     with get_connection() as conn:
         lake_row = conn.execute("SELECT lake_id FROM lakes WHERE lake_id = ?", (lake_id,)).fetchone()
@@ -922,10 +1087,22 @@ def record_inspection(
         )
         conn.execute(
             """
-            INSERT INTO inspections (lake_id, outcome, officer_name, note, inspected_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO inspections (
+                lake_id, outcome, officer_name, note,
+                ai_verdict, ai_confidence, ai_summary, ai_provider, inspected_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (lake_id, outcome, officer_name, note, now_iso),
+            (
+                lake_id,
+                outcome,
+                officer_name,
+                note,
+                ai_verdict,
+                ai_confidence,
+                ai_summary,
+                ai_provider,
+                now_iso,
+            ),
         )
         conn.commit()
 

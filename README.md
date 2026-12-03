@@ -1,8 +1,8 @@
-# JalDrishti — Digital Waterbody Registry & Triage (Bengaluru Pilot)
+# HydroWatch — Digital Waterbody Registry & Triage (Bengaluru Pilot)
 
 **Track:** Sustain IQ — SI 09: *X's Vanishing Ponds*
 
-JalDrishti is a 100% free, zero-hardware **Digital Waterbody Registry & Automated Triage Web App** piloted on 18 Bengaluru lakes (`BLR_001`–`BLR_018`). It combines real **OpenStreetMap** lake polygons, multi-year **Google Earth Engine (`jaldrishti-gee`) / Sentinel-2** satellite telemetry & imagery, a 4-role civic accountability workflow (**Citizen**, **Officer**, **Supervisor**, **NGO**), 7-day automatic SLA escalation, and dual work-done verification.
+**HydroWatch** is a 100% free, zero-hardware **Digital Waterbody Registry & Automated Triage Web App** piloted on 18 Bengaluru lakes (`BLR_001`–`BLR_018`). It combines real **OpenStreetMap** lake polygons, multi-year **Google Earth Engine (`jaldrishti-gee`) / Sentinel-2** satellite telemetry & imagery, a 4-role civic accountability workflow (**Citizen**, **Officer**, **Supervisor**, **NGO**), 7-day automatic SLA escalation, dual work-done verification, and backend-only **Gemini AI verification** with automatic offline Pillow fallback.
 
 ---
 
@@ -13,34 +13,49 @@ JalDrishti is a 100% free, zero-hardware **Digital Waterbody Registry & Automate
    - `pipeline/fetch_sentinel.py`: Queries `COPERNICUS/S2_SR_HARMONIZED` + `GOOGLE/CLOUD_SCORE_PLUS/V1/S2_HARMONIZED` (`cs_cdf >= 0.60`) via Google Earth Engine (`GEE_PROJECT_ID=jaldrishti-gee`), with automatic zero-login **Microsoft Planetary Computer** (`sentinel-2-l2a`) fallback.
    - Tracks **MNDWI** open-water area (`ha`), in-lake **NDVI** weed choking (`%`), and **100 m shore-buffer NDBI** (explicitly labeled **"Suspected Encroachment / Bare-Ground Disturbance (Requires Verification)"**).
    - Generates real Sentinel-2 true-color RGB (`2020`, `2026`) and GEE spectral overlay PNGs (`data/thumbnails/`).
-2. **Interactive 3-Layer Map & "Inspect First" Dashboard:**
-   - Switch smoothly between **Street Map** (OpenStreetMap), **Satellite** (Esri World Imagery), and **Google Earth Engine (Spectral)** with toggleable 100 m shore-disturbance buffer rings.
-   - Lake Detail Drawer features Register-vs-Satellite metrics, a **Real Satellite RGB (2020 vs 2026)** overlay slider + side-by-side + **GEE Spectral** toggle, Chart.js 3-year trends, and lake-level officer verification (`Confirmed` / `False Alarm`).
-   - Defaults to **System Display Theme** (`prefers-color-scheme`) with a live `System / Light / Dark` toggle.
-3. **4-Role Accountability, 7-Day SLA Escalation & Dual Work Verification:**
-   - **Strict Citizen Reporting:** Mandatory EXIF-geotagged photo (`400` if omitted, `422 NO_GPS_EXIF` if stripped, `422 NO_NEARBY_LAKE` beyond 500 m); one category per submission with duplicate active issue protection (`409 DUPLICATE_ACTIVE_ISSUE`), while allowing multiple distinct issues on the same lake.
-   - **Automated Department Routing (`SLA_DAYS = 7`):**
+2. **Role-Specific Experiences (`Citizen` vs. `Officer` / `Supervisor` / `NGO`):**
+   - **Citizen Portal:** Clean, focused portal showing personal report counters, a 3-stage resolution progress stepper (`Reported` → `Dept Assigned` → `Resolved`), strict EXIF-geotagged issue submission (no manual coordinate bypass), and side-by-side **Before / After** completion photo verification.
+   - **Officer / Supervisor / NGO Dashboard:** Full 3-layer interactive **Map** (`Street Map`, `Satellite`, `Google Earth Engine (Spectral)` with toggleable 100 m shore buffer rings), ranked **"Inspect First" Priority Queue**, and **Lake Detail Drawer** with Register-vs-Satellite metrics, 2020-vs-2026 RGB & GEE Spectral comparisons, Chart.js trends, and AI verification & satellite-consistency checks.
+   - Defaults strictly to **System Display Theme** (`prefers-color-scheme`) with a `System / Light / Dark` switcher.
+3. **Automated Routing, 7-Day SLA Escalation & AI Verification:**
+   - **Department Routing (`SLA_DAYS = 7`):**
      - `Sewage Inflow` → Primary: `BWSSB` | Backup: `KSPCB`
      - `Suspected Encroachment` → Primary: `Revenue Dept` | Backup: `BBMP Lakes`
      - `Weed Choking`, `Garbage Dumping`, `Broken Fence` → Primary: `BBMP Lakes` | Backup: `KSPCB`
-   - **7-Day SLA Escalation:** Unactioned `Open` tickets `>= 7 days` automatically escalate to **Supervisor + NGO**, cross-forward to the **Backup Department**, and write to the ticket audit log.
-   - **Dual "Work Done" Verification:** Officers upload geotagged completion proof (`POST /api/complaints/<id>/submit-work`) verified against EXIF GPS (≤ 500 m) and `DateTimeOriginal >= created_at` (`Pending Verification`), followed by Citizen/Supervisor side-by-side photo review (`Approve & Resolve` or `Reject & Reopen`).
+   - **7-Day SLA Escalation:** Unactioned `Open` tickets `>= 7 days` automatically escalate to **Supervisor + NGO**, cross-forward to the **Backup Department**, and append to the audit log.
+   - **AI Verification (`backend/ai_verifier.py`):**
+     - Runs Gemini multimodal verification on `POST /api/complaints/<id>/submit-work` (after EXIF GPS/timestamp checks pass) and satellite-consistency verification on `POST /api/lakes/<lake_id>/inspect`.
+     - Automatically falls back to deterministic local Pillow & rule-based checks (`provider: "local-fallback"`) whenever `GEMINI_API_KEY` is not set or offline.
 
 ---
 
-## Seeded Demo Accounts (Password: `demo123`)
+## Demo Accounts & Credentials
 
-| Role | Department | Email | Name |
+Use these seeded credentials on the Sign In page:
+
+| Role | Department | Email | Password |
 | :--- | :--- | :--- | :--- |
-| **Citizen** | — | `citizen@jaldrishti.in` | Ananya Rao |
-| **Officer** | BBMP Lakes | `officer.bbmp@jaldrishti.in` | Officer R. Karthik |
-| **Officer** | BWSSB | `officer.bwssb@jaldrishti.in` | Officer M. Deepa |
-| **Officer** | Revenue Dept | `officer.revenue@jaldrishti.in` | Officer S. Prasad |
-| **Officer** | KSPCB | `officer.kspcb@jaldrishti.in` | Officer V. Nair |
-| **Supervisor** | Citywide | `supervisor@jaldrishti.in` | Chief Lake Commissioner |
-| **NGO** | Oversight | `ngo@jaldrishti.in` | Bengaluru Lake Watch |
+| **Citizen** | — | `citizen@hydrowatch.in` | `demo123` |
+| **Officer** | BBMP Lakes | `officer.bbmp@hydrowatch.in` | `demo123` |
+| **Officer** | BWSSB | `officer.bwssb@hydrowatch.in` | `demo123` |
+| **Officer** | Revenue Dept | `officer.revenue@hydrowatch.in` | `demo123` |
+| **Officer** | KSPCB | `officer.kspcb@hydrowatch.in` | `demo123` |
+| **Supervisor** | Citywide | `supervisor@hydrowatch.in` | `demo123` |
+| **NGO** | Oversight | `ngo@hydrowatch.in` | `demo123` |
 
-Sample EXIF-geotagged test JPEGs (and a stripped `no_gps_photo.jpg`) are generated into `data/sample_evidence/` and downloadable directly from the upload modals.
+Matched Before / After EXIF-geotagged test JPEGs (`varthur_weeds_*`, `chikkabellandur_sewage_*`, `bellandur_sewage_*`, plus `no_gps_photo.jpg` for `422` rejection testing) are generated into `data/sample_evidence/` and downloadable from the upload modals.
+
+---
+
+## Enabling AI Verification Safely
+
+HydroWatch runs offline out of the box using `local-fallback` verification. To enable live **Gemini** multimodal & satellite-consistency verification:
+
+1. Copy the template file [backend/.env.example](file:///c:/Users/saiki/OneDrive/Desktop/JalDrishti/backend/.env.example) to `backend/.env`:
+   - **Windows (PowerShell):** `Copy-Item backend\.env.example backend\.env`
+   - **macOS / Linux:** `cp backend/.env.example backend/.env`
+2. Open `backend/.env` and set your own `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`, defaulting to `gemini-3.5-flash-lite`).
+3. **Never commit `backend/.env`** (it is explicitly excluded by `.gitignore`), and never expose API keys inside `frontend/`.
 
 ---
 
@@ -103,5 +118,3 @@ cd frontend
 npm install
 npm run dev
 ```
-
-Open **`http://127.0.0.1:5173`** in your browser.

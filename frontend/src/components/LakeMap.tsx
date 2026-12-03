@@ -324,7 +324,7 @@ export function LakeMap({
         <div>
           <h2>Interactive Bengaluru Lake Map</h2>
           <p className="panel-sub">
-            Real OpenStreetMap lake shorelines &amp; geotagged citizen report pins
+            OSM lake boundaries &amp; geotagged complaint pins
           </p>
         </div>
         <span className="map-count-pill">{lakes.length} OSM Polygons</span>

@@ -4,6 +4,7 @@ import {
   ArrowRightLeft,
   CheckCircle2,
   Clock,
+  Cpu,
   Download,
   History,
   Megaphone,
@@ -12,6 +13,7 @@ import {
 } from "lucide-react";
 import { evaluateSlaEscalation, updateComplaintStatus } from "../api";
 import type { CitizenComplaint, RoleDashboardResponse, UserAccount } from "../types";
+import { AiVerificationCard } from "./AiVerificationCard";
 
 interface RoleDashboardProps {
   user: UserAccount;
@@ -89,17 +91,13 @@ export function RoleDashboard({
       <div className="panel-header">
         <div>
           <h2>
-            {user.role === "Citizen" && "Citizen Dashboard — My Geotagged Reports & Verifications"}
-            {user.role === "Officer" &&
-              `Officer Queue — ${user.department} (Primary & Cross-Dept Forwarded)`}
-            {user.role === "Supervisor" &&
-              "Supervisor Command — Citywide SLA Escalations & Dept Routing"}
-            {user.role === "NGO" &&
-              "NGO Accountability Watch — SLA Breaches & Public Oversight"}
+            {user.role === "Citizen" && "Citizen Dashboard"}
+            {user.role === "Officer" && `Officer Queue — ${user.department}`}
+            {user.role === "Supervisor" && "Supervisor Command — SLA & Dept Routing"}
+            {user.role === "NGO" && "NGO Oversight — SLA Watch"}
           </h2>
           <p className="panel-sub">
-            Signed in as <strong>{user.name}</strong> ({user.email}) · Automated SLA Window:{" "}
-            <strong>{sla_days} days</strong>
+            {user.name} · <strong>{sla_days}-day SLA</strong>
           </p>
         </div>
 
@@ -125,7 +123,7 @@ export function RoleDashboard({
             <a
               className="btn btn-secondary"
               href="/api/priority-queue/csv"
-              download="jaldrishti_priority_queue.csv"
+              download="hydrowatch_priority_queue.csv"
             >
               <Download size={15} />
               <span>Export Inspect-First CSV</span>
@@ -331,6 +329,14 @@ export function RoleDashboard({
                       {c.auto_verified && c.status === "Pending Verification" && (
                         <div className="muted-sub">GPS Verified ({c.proof_distance_m} m)</div>
                       )}
+                      {c.ai_verdict && (
+                        <div className="ai-mini-chip" title={c.ai_summary ?? ""}>
+                          <Cpu size={10} />
+                          <span>
+                            AI: {c.ai_verdict} ({c.ai_confidence ?? 0}%)
+                          </span>
+                        </div>
+                      )}
                     </td>
                     <td>
                       <div className="row-actions">
@@ -386,6 +392,50 @@ export function RoleDashboard({
           </tbody>
         </table>
       </div>
+
+      {user.role === "Supervisor" &&
+        dashboard.recent_inspections &&
+        dashboard.recent_inspections.length > 0 && (
+          <div className="supervisor-inspections-strip">
+            <div className="sup-insp-header">
+              <Cpu size={14} className="icon-sky" />
+              <strong>Recent Lake Inspections &amp; AI Satellite Consistency</strong>
+            </div>
+            <div className="sup-insp-grid">
+              {dashboard.recent_inspections.slice(0, 4).map((insp) => (
+                <div key={insp.id} className="sup-insp-card">
+                  <div className="sup-insp-top">
+                    <button
+                      type="button"
+                      className="lake-link-btn"
+                      onClick={() => onSelectLake(insp.lake_id)}
+                    >
+                      {insp.lake_name ?? insp.lake_id} ({insp.lake_id})
+                    </button>
+                    <span
+                      className={`tag ${
+                        insp.outcome === "Confirmed" ? "tag-red" : "tag-slate"
+                      }`}
+                    >
+                      {insp.outcome}
+                    </span>
+                  </div>
+                  <div className="muted-sub">
+                    By {insp.officer_name} · {new Date(insp.inspected_at).toLocaleDateString()}
+                  </div>
+                  <p className="sup-insp-note">{insp.note}</p>
+                  <AiVerificationCard
+                    title="AI Satellite Check"
+                    verdict={insp.ai_verdict}
+                    confidence={insp.ai_confidence}
+                    summary={insp.ai_summary}
+                    provider={insp.ai_provider}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
     </section>
   );
 }

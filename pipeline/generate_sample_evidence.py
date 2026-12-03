@@ -1,193 +1,193 @@
-"""Generate genuine EXIF-geotagged JPEG sample test photos (plus a stripped no-GPS JPEG)
-using real OSM polygon coordinates from data/lakes_data.json.
+"""Prepare real lake Before/After sample photos with verified EXIF GPS (<500 m to OSM polygons)
+and timestamps using Pillow, piexif, exifread, and Shapely/PyProj.
 """
 
 from __future__ import annotations
 
 import io
 import json
-import struct
+import math
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageDraw, ImageFont
-from shapely.geometry import MultiPolygon, Polygon, shape
+import exifread
+import numpy as np
+import piexif
+from PIL import Image, ImageOps
+from shapely.geometry import MultiPolygon, Point, Polygon, shape
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT_DIR / "data"
 LAKES_JSON_PATH = DATA_DIR / "lakes_data.json"
 OUT_DIR = DATA_DIR / "sample_evidence"
+RAW_DIR = OUT_DIR / "raw"
+
+OBSOLETE_SAMPLE_FILES = [
+    "bellandur_sewage_geotagged.jpg",
+    "bellandur_weeds_geotagged.jpg",
+    "bellandur_work_done_geotagged.jpg",
+    "sankey_fence_geotagged.jpg",
+    "varthur_encroachment_geotagged.jpg",
+    "varthur_work_done_geotagged.jpg",
+]
+
+BELLANDUR_PHOTO_COORDS = (12.936857, 77.671951)
 
 
-def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    candidates = (
-        ["arialbd.ttf", "DejaVuSans-Bold.ttf", "SegoeUI-Bold.ttf"]
-        if bold
-        else ["arial.ttf", "DejaVuSans.ttf", "SegoeUI.ttf"]
+def _to_piexif_dms(value: float) -> tuple[tuple[int, int], tuple[int, int], tuple[int, int]]:
+    av = abs(value)
+    deg = int(av)
+    min_float = (av - deg) * 60.0
+    minutes = int(min_float)
+    sec_num = int(round((min_float - minutes) * 60.0 * 1000))
+    return ((deg, 1), (minutes, 1), (sec_num, 1000))
+
+
+def _distance_to_osm_polygon_m(lat: float, lng: float, geometry: dict[str, Any]) -> float:
+    """Metric distance in meters from (lat, lng) to real OSM Polygon/MultiPolygon (0.0 if inside)."""
+    ref_lat = 12.9716
+    m_lat = 110_600.0
+    m_lng = 111_320.0 * math.cos(math.radians(ref_lat))
+
+    def _conv(coords: list[list[float]]) -> list[tuple[float, float]]:
+        return [((c[0] - 77.5946) * m_lng, (c[1] - ref_lat) * m_lat) for c in coords]
+
+    gtype = geometry.get("type", "Polygon")
+    coords = geometry.get("coordinates", [])
+    if gtype == "Polygon":
+        poly: Polygon | MultiPolygon = Polygon(_conv(coords[0]), [_conv(r) for r in coords[1:]])
+    else:
+        poly = MultiPolygon([Polygon(_conv(pc[0]), [_conv(r) for r in pc[1:]]) for pc in coords])
+
+    pt = Point((lng - 77.5946) * m_lng, (lat - ref_lat) * m_lat)
+    if poly.contains(pt) or poly.touches(pt):
+        return 0.0
+    return float(poly.distance(pt))
+
+
+def _representative_point(lake_record: dict[str, Any]) -> tuple[float, float]:
+    geom = shape(lake_record["geometry"])
+    if isinstance(geom, MultiPolygon):
+        geom = max(geom.geoms, key=lambda p: p.area)
+    pt = geom.representative_point()
+    return (round(float(pt.y), 6), round(float(pt.x), 6))
+
+
+def crop_banner_and_red_frame(img: Image.Image) -> Image.Image:
+    """Remove baked-in top/bottom dark banners (~14%) and thin red side borders."""
+    arr = np.array(img.convert("RGB"))
+    h, w, _ = arr.shape
+
+    # Measure brightness in the central horizontal band; find the inner dark navy banner edges
+    center_band = arr[:, 24 : w - 24]
+    row_lum = center_band.mean(axis=(1, 2))
+    row_rb = (center_band[:, :, 2].astype(int) - center_band[:, :, 0].astype(int)).mean(axis=1)
+
+    search_top_end = int(h * 0.22)
+    dark_top = np.where(row_lum[:search_top_end] < 65)[0]
+    y_top = (int(dark_top[-1]) + 2) if len(dark_top) else int(h * 0.14)
+
+    search_bot_start = int(h * 0.78)
+    dark_bot = np.where(row_lum[search_bot_start:] < 65)[0]
+    y_bot = (
+        search_bot_start + int(dark_bot[0]) - 2
+        if len(dark_bot)
+        else int(h * 0.86)
     )
-    for name in candidates:
-        try:
-            return ImageFont.truetype(name, size)
-        except OSError:
-            continue
-    return ImageFont.load_default()
+
+    # Detect thin vertical red border lines on left/right edges
+    mid_strip = arr[y_top:y_bot, :, :]
+    red_excess = (mid_strip[:, :, 0].astype(int) - mid_strip[:, :, 1].astype(int)).mean(axis=0)
+    left_red = np.where(red_excess[:24] > 35)[0]
+    right_red = np.where(red_excess[w - 24 :] > 35)[0]
+
+    x_left = (int(left_red[-1]) + 3) if len(left_red) else 10
+    x_right = (w - 24 + int(right_red[0]) - 3) if len(right_red) else (w - 10)
+
+    return img.crop((max(0, x_left), max(0, y_top), min(w, x_right), min(h, y_bot)))
 
 
-def _to_dms(val: float) -> list[tuple[int, int]]:
-    av = abs(val)
-    d = int(av)
-    m_float = (av - d) * 60.0
-    m = int(m_float)
-    s_num = int(round((m_float - m) * 60.0 * 1000))
-    return [(d, 1), (m, 1), (s_num, 1000)]
-
-
-def _build_exif_app1(lat: float | None, lng: float | None, dt_str: str | None) -> bytes:
-    """Build a standard big-endian TIFF APP1 EXIF segment readable by exifread."""
-    if lat is None and lng is None and dt_str is None:
-        return b""
-
-    # Layout:
-    # TIFF Header: 8 bytes ('MM', 42, IFD0 offset=8)
-    # IFD0: 2 + N*12 + 4 bytes
-    # Followed by Exif SubIFD (if dt_str) and/or GPS IFD (if lat/lng) and their data blocks
-    ifd0_entries: list[tuple[int, int, int, int]] = []
-    include_exif = dt_str is not None
-    include_gps = lat is not None and lng is not None
-
-    n_ifd0 = (1 if include_exif else 0) + (1 if include_gps else 0)
-    ifd0_size = 2 + n_ifd0 * 12 + 4
-    cursor = 8 + ifd0_size
-
-    exif_ifd_bytes = b""
-    exif_data_bytes = b""
-    if include_exif and dt_str is not None:
-        exif_offset = cursor
-        ifd0_entries.append((0x8769, 4, 1, exif_offset))  # ExifOffset
-        dt_bytes = (dt_str[:19] + "\x00").encode("ascii")  # 20 bytes
-        exif_ifd_size = 2 + 1 * 12 + 4
-        dt_val_offset = exif_offset + exif_ifd_size
-        exif_ifd_bytes = (
-            struct.pack(">H", 1)
-            + struct.pack(">HHII", 0x9003, 2, len(dt_bytes), dt_val_offset)  # DateTimeOriginal
-            + struct.pack(">I", 0)
-        )
-        exif_data_bytes = dt_bytes
-        cursor += exif_ifd_size + len(exif_data_bytes)
-
-    gps_ifd_bytes = b""
-    gps_data_bytes = b""
-    if include_gps and lat is not None and lng is not None:
-        gps_offset = cursor
-        ifd0_entries.append((0x8825, 4, 1, gps_offset))  # GPSInfo
-        lat_dms = _to_dms(lat)
-        lng_dms = _to_dms(lng)
-        lat_ref = b"N\x00\x00\x00" if lat >= 0 else b"S\x00\x00\x00"
-        lng_ref = b"E\x00\x00\x00" if lng >= 0 else b"W\x00\x00\x00"
-
-        gps_ifd_size = 2 + 4 * 12 + 4
-        lat_val_offset = gps_offset + gps_ifd_size
-        lng_val_offset = lat_val_offset + 24
-
-        gps_ifd_bytes = (
-            struct.pack(">H", 4)
-            + struct.pack(">HHI4s", 0x0001, 2, 2, lat_ref)
-            + struct.pack(">HHII", 0x0002, 5, 3, lat_val_offset)
-            + struct.pack(">HHI4s", 0x0003, 2, 2, lng_ref)
-            + struct.pack(">HHII", 0x0004, 5, 3, lng_val_offset)
-            + struct.pack(">I", 0)
-        )
-        buf = bytearray()
-        for num, den in lat_dms + lng_dms:
-            buf += struct.pack(">II", num, den)
-        gps_data_bytes = bytes(buf)
-
-    ifd0_bytes = bytearray()
-    ifd0_bytes += struct.pack(">H", len(ifd0_entries))
-    for tag, typ, cnt, val in sorted(ifd0_entries, key=lambda x: x[0]):
-        ifd0_bytes += struct.pack(">HHII", tag, typ, cnt, val)
-    ifd0_bytes += struct.pack(">I", 0)
-
-    tiff = (
-        b"MM"
-        + struct.pack(">HI", 42, 8)
-        + bytes(ifd0_bytes)
-        + exif_ifd_bytes
-        + exif_data_bytes
-        + gps_ifd_bytes
-        + gps_data_bytes
-    )
-    payload = b"Exif\x00\x00" + tiff
-    return b"\xff\xe1" + struct.pack(">H", len(payload) + 2) + payload
-
-
-def _render_evidence_jpeg(
-    title: str,
-    subtitle: str,
-    accent: tuple[int, int, int],
+def save_geotagged_jpeg(
+    raw_path: Path,
+    out_path: Path,
+    *,
     lat: float | None,
     lng: float | None,
     dt_str: str | None,
+    strip_banner: bool = False,
+) -> tuple[int, int]:
+    """Load source image, optionally crop banners, write clean JPEG with or without piexif GPS/EXIF."""
+    img = ImageOps.exif_transpose(Image.open(raw_path)).convert("RGB")
+    if strip_banner:
+        img = crop_banner_and_red_frame(img)
+
+    if lat is None or lng is None or dt_str is None:
+        img.save(out_path, format="JPEG", quality=92)
+        return img.size
+
+    exif_dict: dict[str, Any] = {
+        "0th": {},
+        "Exif": {
+            piexif.ExifIFD.DateTimeOriginal: dt_str.encode("ascii"),
+            piexif.ExifIFD.DateTimeDigitized: dt_str.encode("ascii"),
+        },
+        "GPS": {
+            piexif.GPSIFD.GPSVersionID: (2, 3, 0, 0),
+            piexif.GPSIFD.GPSLatitudeRef: b"N" if lat >= 0 else b"S",
+            piexif.GPSIFD.GPSLatitude: _to_piexif_dms(lat),
+            piexif.GPSIFD.GPSLongitudeRef: b"E" if lng >= 0 else b"W",
+            piexif.GPSIFD.GPSLongitude: _to_piexif_dms(lng),
+        },
+        "1st": {},
+        "thumbnail": None,
+    }
+    exif_bytes = piexif.dump(exif_dict)
+    img.save(out_path, format="JPEG", quality=92, exif=exif_bytes)
+    return img.size
+
+
+def _dms_to_decimal(values: list[Any], ref: str) -> float:
+    def _ratio(v: Any) -> float:
+        return float(v.num) / float(v.den) if getattr(v, "den", 1) else float(v.num)
+
+    d, m, s = (_ratio(values[0]), _ratio(values[1]), _ratio(values[2]))
+    dec = d + m / 60.0 + s / 3600.0
+    return -dec if ref.upper() in ("S", "W") else dec
+
+
+def verify_with_exifread(
     out_path: Path,
-) -> None:
-    w, h = 800, 540
-    img = Image.new("RGB", (w, h), (22, 33, 46))
-    draw = ImageDraw.Draw(img)
+    lake_id: str | None,
+    lakes_by_id: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    raw_bytes = out_path.read_bytes()
+    tags = exifread.process_file(io.BytesIO(raw_bytes), details=False)
+    lat_tag = tags.get("GPS GPSLatitude")
+    lat_ref = tags.get("GPS GPSLatitudeRef")
+    lng_tag = tags.get("GPS GPSLongitude")
+    lng_ref = tags.get("GPS GPSLongitudeRef")
+    dt_tag = tags.get("EXIF DateTimeOriginal")
 
-    # Stylized shoreline / field scene backdrop
-    draw.rectangle([(0, 0), (w, 260)], fill=(38, 60, 82))
-    draw.rectangle([(0, 260), (w, h)], fill=(21, 56, 79))
-    draw.polygon([(0, 260), (240, 225), (560, 245), (w, 215), (w, 275), (0, 275)], fill=(65, 84, 62))
-
-    # Card overlay
-    draw.rectangle([(36, 36), (w - 36, h - 36)], outline=accent, width=3)
-    draw.rectangle([(36, 36), (w - 36, 130)], fill=(15, 23, 42))
-
-    f_title = _load_font(24, bold=True)
-    f_sub = _load_font(16, bold=False)
-    f_meta = _load_font(15, bold=True)
-
-    draw.text((58, 52), title, fill=(248, 250, 252), font=f_title)
-    draw.text((58, 90), subtitle, fill=(203, 213, 225), font=f_sub)
-
-    gps_line = (
-        f"EXIF GPS: {lat:.6f}, {lng:.6f}"
-        if lat is not None and lng is not None
-        else "EXIF GPS: STRIPPED (No Location Tags)"
-    )
-    time_line = f"EXIF DateTimeOriginal: {dt_str}" if dt_str else "EXIF DateTimeOriginal: None"
-
-    draw.rectangle([(36, h - 115), (w - 36, h - 36)], fill=(15, 23, 42))
-    draw.text((58, h - 100), gps_line, fill=accent, font=f_meta)
-    draw.text((58, h - 70), time_line, fill=(148, 163, 184), font=f_sub)
-
-    buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=90)
-    raw_jpg = buf.getvalue()
-
-    app1 = _build_exif_app1(lat, lng, dt_str)
-    final_bytes = raw_jpg[:2] + app1 + raw_jpg[2:] if app1 else raw_jpg
-    out_path.write_bytes(final_bytes)
-
-
-def _point_inside_lake(lake_record: dict[str, Any], offset_lng: float = 0.0, offset_lat: float = 0.0) -> tuple[float, float]:
-    geom = shape(lake_record["geometry"])
-    if isinstance(geom, MultiPolygon):
-        largest = max(geom.geoms, key=lambda p: p.area)
-        pt = largest.representative_point()
-    elif isinstance(geom, Polygon):
-        pt = geom.representative_point()
+    if lat_tag and lat_ref and lng_tag and lng_ref:
+        lat_val = round(_dms_to_decimal(lat_tag.values, str(lat_ref)), 6)
+        lng_val = round(_dms_to_decimal(lng_tag.values, str(lng_ref)), 6)
+        dist_m = (
+            round(_distance_to_osm_polygon_m(lat_val, lng_val, lakes_by_id[lake_id]["geometry"]), 1)
+            if lake_id
+            else None
+        )
     else:
-        pt = geom.centroid
+        lat_val, lng_val, dist_m = None, None, None
 
-    candidate = (pt.y + offset_lat, pt.x + offset_lng)
-    # Only apply small visual offset if it still lies strictly inside the real OSM polygon
-    from shapely.geometry import Point
-
-    if geom.contains(Point(candidate[1], candidate[0])):
-        return candidate
-    return (pt.y, pt.x)
+    return {
+        "file": out_path.name,
+        "lake_id": lake_id or "None",
+        "lat": lat_val,
+        "lng": lng_val,
+        "dist_m": dist_m,
+        "dt": str(dt_tag) if dt_tag else "None",
+    }
 
 
 def main() -> None:
@@ -195,88 +195,65 @@ def main() -> None:
         raise FileNotFoundError(f"Missing {LAKES_JSON_PATH}")
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+    for stale_name in OBSOLETE_SAMPLE_FILES:
+        stale_path = OUT_DIR / stale_name
+        if stale_path.exists():
+            stale_path.unlink()
+
     with LAKES_JSON_PATH.open("r", encoding="utf-8") as f:
         lakes_by_id = {lk["lake_id"]: lk for lk in json.load(f)}
 
-    bellandur_pt1 = _point_inside_lake(lakes_by_id["BLR_001"])
-    bellandur_pt2 = _point_inside_lake(lakes_by_id["BLR_001"], offset_lng=0.0012, offset_lat=-0.0005)
-    varthur_pt = _point_inside_lake(lakes_by_id["BLR_002"])
-    sankey_pt = _point_inside_lake(lakes_by_id["BLR_004"])
-
     now_local = datetime.now()
-    citizen_dt = (now_local - timedelta(days=1)).strftime("%Y:%m:%d %H:%M:%S")
-    work_done_dt = now_local.strftime("%Y:%m:%d %H:%M:%S")
+    dt_before = (now_local - timedelta(days=2)).strftime("%Y:%m:%d %H:%M:%S")
+    dt_after = now_local.strftime("%Y:%m:%d %H:%M:%S")
 
-    specs = [
-        (
-            "bellandur_sewage_geotagged.jpg",
-            "Citizen Evidence · Bellandur Lake (BLR_001)",
-            "Category: Sewage Inflow · Storm Drain Discharge",
-            (239, 68, 68),
-            bellandur_pt1[0],
-            bellandur_pt1[1],
-            citizen_dt,
-        ),
-        (
-            "bellandur_weeds_geotagged.jpg",
-            "Citizen Evidence · Bellandur Lake (BLR_001)",
-            "Category: Weed Choking · Hyacinth Mat Along Shore",
-            (245, 158, 11),
-            bellandur_pt2[0],
-            bellandur_pt2[1],
-            citizen_dt,
-        ),
-        (
-            "varthur_encroachment_geotagged.jpg",
-            "Citizen Evidence · Varthur Lake (BLR_002)",
-            "Category: Suspected Encroachment · Shore Debris Dumping",
-            (239, 68, 68),
-            varthur_pt[0],
-            varthur_pt[1],
-            citizen_dt,
-        ),
-        (
-            "sankey_fence_geotagged.jpg",
-            "Citizen Evidence · Sankey Tank (BLR_004)",
-            "Category: Broken Fence · Perimeter Gate Damage",
-            (14, 165, 233),
-            sankey_pt[0],
-            sankey_pt[1],
-            citizen_dt,
-        ),
-        (
-            "no_gps_photo.jpg",
-            "Non-Geotagged Test Photo (EXIF Stripped)",
-            "Expected Behavior: Rejected with HTTP 422 NO_GPS_EXIF",
-            (148, 163, 184),
-            None,
-            None,
-            None,
-        ),
-        (
-            "bellandur_work_done_geotagged.jpg",
-            "Officer Completion Proof · Bellandur Lake (BLR_001)",
-            "Post-Remediation Verification Photo (BWSSB / BBMP)",
-            (16, 185, 129),
-            bellandur_pt1[0],
-            bellandur_pt1[1],
-            work_done_dt,
-        ),
-        (
-            "varthur_work_done_geotagged.jpg",
-            "Officer Completion Proof · Varthur Lake (BLR_002)",
-            "Post-Remediation Verification Photo (Revenue / BBMP)",
-            (16, 185, 129),
-            varthur_pt[0],
-            varthur_pt[1],
-            work_done_dt,
-        ),
+    varthur_lat, varthur_lng = _representative_point(lakes_by_id["BLR_002"])
+    chikka_lat, chikka_lng = _representative_point(lakes_by_id["BLR_012"])
+
+    bel_lat, bel_lng = BELLANDUR_PHOTO_COORDS
+    bel_dist = _distance_to_osm_polygon_m(bel_lat, bel_lng, lakes_by_id["BLR_001"]["geometry"])
+    if bel_dist >= 500.0:
+        bel_lat, bel_lng = _representative_point(lakes_by_id["BLR_001"])
+
+    jobs = [
+        # Pair 1 — Varthur Lake (BLR_002) Weed Choking
+        ("varthur_weeds_before_raw.jpg", "varthur_weeds_before_geotagged.jpg", "BLR_002", varthur_lat, varthur_lng, dt_before, False),
+        ("varthur_weeds_after_raw.jpg", "varthur_weeds_after_geotagged.jpg", "BLR_002", varthur_lat, varthur_lng, dt_after, False),
+        # Pair 2 — Chikkabellandur Tank (BLR_012) Outlet Sewage & Garbage
+        ("chikkabellandur_sewage_before_raw.jpg", "chikkabellandur_sewage_before_geotagged.jpg", "BLR_012", chikka_lat, chikka_lng, dt_before, False),
+        ("chikkabellandur_sewage_after_raw.jpg", "chikkabellandur_sewage_after_geotagged.jpg", "BLR_012", chikka_lat, chikka_lng, dt_after, False),
+        # Pair 3 — Bellandur Lake (BLR_001) Storm Drain Sewage (crop dark banners & red borders)
+        ("bellandur_sewage_before_raw.jpg", "bellandur_sewage_before_geotagged.jpg", "BLR_001", bel_lat, bel_lng, dt_before, True),
+        ("bellandur_sewage_after_raw.jpg", "bellandur_sewage_after_geotagged.jpg", "BLR_001", bel_lat, bel_lng, dt_after, True),
+        # Negative test — Stripped EXIF
+        ("varthur_weeds_before_raw.jpg", "no_gps_photo.jpg", None, None, None, None, False),
     ]
 
-    for fname, title, sub, color, lat, lng, dt_str in specs:
-        out_path = OUT_DIR / fname
-        _render_evidence_jpeg(title, sub, color, lat, lng, dt_str, out_path)
-        print(f"Generated {out_path.name:<34} GPS=({lat}, {lng}) DT={dt_str}")
+    print(f"{'File':<42} {'Size':<11} {'Lake':<8} {'GPS':<22} {'Dist(m)':<8} {'EXIF DateTimeOriginal'}")
+    print("-" * 116)
+    for raw_name, out_name, lake_id, lat, lng, dt_str, crop in jobs:
+        raw_path = RAW_DIR / raw_name
+        if not raw_path.exists():
+            raise FileNotFoundError(f"Missing raw asset {raw_path}")
+        out_path = OUT_DIR / out_name
+        size = save_geotagged_jpeg(
+            raw_path,
+            out_path,
+            lat=lat,
+            lng=lng,
+            dt_str=dt_str,
+            strip_banner=crop,
+        )
+        ver = verify_with_exifread(out_path, lake_id, lakes_by_id)
+        if lake_id is not None:
+            assert ver["dist_m"] is not None and ver["dist_m"] < 500.0, f"{out_name} outside 500 m!"
+            assert ver["dt"] != "None", f"{out_name} missing DateTimeOriginal!"
+        else:
+            assert ver["lat"] is None and ver["lng"] is None, "no_gps_photo.jpg must have zero GPS tags!"
+
+        gps_txt = f"{ver['lat']}, {ver['lng']}" if ver["lat"] is not None else "STRIPPED (None)"
+        dist_txt = f"{ver['dist_m']:.1f}" if ver["dist_m"] is not None else "N/A"
+        print(f"{ver['file']:<42} {str(size):<11} {ver['lake_id']:<8} {gps_txt:<22} {dist_txt:<8} {ver['dt']}")
 
 
 if __name__ == "__main__":

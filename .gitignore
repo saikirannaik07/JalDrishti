@@ -1,7 +1,12 @@
 # Secrets & credentials
 .env
+*.env
+.env.*
+backend/.env
 *.key
 *credentials*.json
+!.env.example
+!backend/.env.example
 
 # Python virtual environments
 venv/

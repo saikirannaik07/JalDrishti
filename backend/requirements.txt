@@ -4,3 +4,5 @@ shapely
 exifread
 pillow
 gunicorn
+google-genai
+python-dotenv

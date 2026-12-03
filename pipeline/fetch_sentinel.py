@@ -1,4 +1,4 @@
-"""Real Sentinel-2 satellite telemetry & imagery pipeline for JalDrishti.
+"""Real Sentinel-2 satellite telemetry & imagery pipeline for HydroWatch.
 
 Primary backend: Google Earth Engine (GEE_PROJECT_ID=jaldrishti-gee)
   - Collection: COPERNICUS/S2_SR_HARMONIZED joined with GOOGLE/CLOUD_SCORE_PLUS/V1/S2_HARMONIZED

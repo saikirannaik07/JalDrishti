@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import {
   fetchCurrentUser,
   fetchDashboard,
-  fetchDemoAccounts,
   fetchLakeDetail,
   fetchLakes,
   fetchSummary,
@@ -10,6 +9,7 @@ import {
   logoutAccount,
   setStoredToken,
 } from "./api";
+import { CitizenPortal } from "./components/CitizenPortal";
 import { CitizenReportModal } from "./components/CitizenReportModal";
 import { HeaderKpiStrip, type QueueFilter } from "./components/HeaderKpiStrip";
 import { LakeDetailDrawer } from "./components/LakeDetailDrawer";
@@ -31,7 +31,7 @@ import type {
   UserAccount,
 } from "./types";
 
-const THEME_STORAGE_KEY = "jaldrishti_theme_pref";
+const THEME_STORAGE_KEY = "hydrowatch_theme_pref";
 
 function readInitialThemePref(): ThemePreference {
   const saved = localStorage.getItem(THEME_STORAGE_KEY);
@@ -47,7 +47,6 @@ export function App() {
 
   const [user, setUser] = useState<UserAccount | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [demoAccounts, setDemoAccounts] = useState<UserAccount[]>([]);
 
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [roleDashboard, setRoleDashboard] = useState<RoleDashboardResponse | null>(null);
@@ -65,7 +64,6 @@ export function App() {
 
   const resolvedDark = themePref === "dark" || (themePref === "system" && systemDark);
 
-  // Listen to OS/browser prefers-color-scheme changes live
   useEffect(() => {
     const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
     if (!mq) return;
@@ -75,7 +73,6 @@ export function App() {
     return () => mq.removeEventListener("change", onChange);
   }, []);
 
-  // Apply theme attribute to root document element
   useEffect(() => {
     localStorage.setItem(THEME_STORAGE_KEY, themePref);
     const root = document.documentElement;
@@ -86,16 +83,8 @@ export function App() {
     }
   }, [themePref]);
 
-  // Bootstrap session + demo account list
   useEffect(() => {
     async function bootstrapAuth() {
-      try {
-        const accounts = await fetchDemoAccounts();
-        setDemoAccounts(accounts);
-      } catch (err) {
-        console.error("Failed to load demo accounts:", err);
-      }
-
       if (getStoredToken()) {
         try {
           const me = await fetchCurrentUser();
@@ -112,6 +101,13 @@ export function App() {
   const loadAll = useCallback(async () => {
     if (!user) return;
     try {
+      if (user.role === "Citizen") {
+        const dashData = await fetchDashboard();
+        setRoleDashboard(dashData);
+        setLoadError(null);
+        return;
+      }
+
       const [sumData, lakesData, dashData] = await Promise.all([
         fetchSummary(),
         fetchLakes(),
@@ -173,10 +169,10 @@ export function App() {
 
   const handleRefreshAll = useCallback(async () => {
     await loadAll();
-    if (selectedLakeId) {
+    if (selectedLakeId && user?.role !== "Citizen") {
       await loadLake(selectedLakeId);
     }
-  }, [loadAll, loadLake, selectedLakeId]);
+  }, [loadAll, loadLake, selectedLakeId, user?.role]);
 
   const handleDrawerUpdated = useCallback(
     async (updatedLake: LakeDetail) => {
@@ -189,11 +185,11 @@ export function App() {
   const handleComplaintSubmitted = useCallback(
     async (matchedLakeId: string) => {
       await loadAll();
-      if (selectedLakeId === matchedLakeId) {
+      if (selectedLakeId === matchedLakeId && user?.role !== "Citizen") {
         await loadLake(matchedLakeId);
       }
     },
-    [loadAll, loadLake, selectedLakeId]
+    [loadAll, loadLake, selectedLakeId, user?.role]
   );
 
   async function handleSignOut() {
@@ -202,22 +198,26 @@ export function App() {
     setSelectedLakeId(null);
     setSelectedDetail(null);
     setRoleDashboard(null);
+    setSummary(null);
+    setLakes([]);
+    setComplaints([]);
   }
 
   if (!authReady) {
-    return <div className="boot-loading">Loading JalDrishti Registry...</div>;
+    return <div className="boot-loading">Loading HydroWatch Registry...</div>;
   }
 
   if (!user) {
     return (
       <LoginScreen
-        demoAccounts={demoAccounts}
         themePref={themePref}
         onChangeTheme={setThemePref}
         onAuthenticated={(loggedIn) => setUser(loggedIn)}
       />
     );
   }
+
+  const isCitizen = user.role === "Citizen";
 
   return (
     <div className="app-shell">
@@ -226,77 +226,90 @@ export function App() {
         summary={summary}
         activeFilter={activeFilter}
         themePref={themePref}
+        showCityKpis={!isCitizen}
         onChangeTheme={setThemePref}
         onSelectFilter={setActiveFilter}
-        onOpenReportModal={() => setReportModalOpen(true)}
         onSignOut={handleSignOut}
       />
 
       {loadError && (
         <div className="global-error" role="alert">
-          Could not connect to JalDrishti backend: {loadError}
+          Could not connect to HydroWatch backend: {loadError}
         </div>
       )}
 
-      <RoleDashboard
-        user={user}
-        dashboard={roleDashboard}
-        onSelectLake={handleSelectLake}
-        onOpenReportModal={() => setReportModalOpen(true)}
-        onOpenWorkProofModal={(c) => setWorkProofTarget(c)}
-        onOpenVerifyModal={(c) => setVerifyTarget(c)}
-        onRefreshAll={handleRefreshAll}
-      />
+      {isCitizen ? (
+        <>
+          <CitizenPortal
+            user={user}
+            dashboard={roleDashboard}
+            onOpenReportModal={() => setReportModalOpen(true)}
+            onRefresh={handleRefreshAll}
+          />
 
-      <main className="workspace-grid">
-        <LakeMap
-          lakes={lakes}
-          complaints={complaints}
-          selectedLakeId={selectedLakeId}
-          zoomTrigger={zoomTrigger}
-          onSelectLake={handleSelectLake}
-        />
+          <CitizenReportModal
+            open={reportModalOpen}
+            onClose={() => setReportModalOpen(false)}
+            onSubmitted={handleComplaintSubmitted}
+          />
+        </>
+      ) : (
+        <>
+          <RoleDashboard
+            user={user}
+            dashboard={roleDashboard}
+            onSelectLake={handleSelectLake}
+            onOpenReportModal={() => setReportModalOpen(true)}
+            onOpenWorkProofModal={(c) => setWorkProofTarget(c)}
+            onOpenVerifyModal={(c) => setVerifyTarget(c)}
+            onRefreshAll={handleRefreshAll}
+          />
 
-        <PriorityQueue
-          lakes={lakes}
-          activeFilter={activeFilter}
-          selectedLakeId={selectedLakeId}
-          onChangeFilter={setActiveFilter}
-          onSelectLake={handleSelectLake}
-        />
-      </main>
+          <main className="workspace-grid">
+            <LakeMap
+              lakes={lakes}
+              complaints={complaints}
+              selectedLakeId={selectedLakeId}
+              zoomTrigger={zoomTrigger}
+              onSelectLake={handleSelectLake}
+            />
 
-      <LakeDetailDrawer
-        user={user}
-        lake={selectedDetail}
-        loading={detailLoading}
-        isDark={resolvedDark}
-        onClose={() => {
-          setSelectedLakeId(null);
-          setSelectedDetail(null);
-        }}
-        onUpdated={handleDrawerUpdated}
-        onOpenWorkProofModal={(c) => setWorkProofTarget(c)}
-        onOpenVerifyModal={(c) => setVerifyTarget(c)}
-      />
+            <PriorityQueue
+              lakes={lakes}
+              activeFilter={activeFilter}
+              selectedLakeId={selectedLakeId}
+              onChangeFilter={setActiveFilter}
+              onSelectLake={handleSelectLake}
+            />
+          </main>
 
-      <CitizenReportModal
-        open={reportModalOpen}
-        onClose={() => setReportModalOpen(false)}
-        onSubmitted={handleComplaintSubmitted}
-      />
+          <LakeDetailDrawer
+            user={user}
+            lake={selectedDetail}
+            loading={detailLoading}
+            isDark={resolvedDark}
+            onClose={() => {
+              setSelectedLakeId(null);
+              setSelectedDetail(null);
+            }}
+            onUpdated={handleDrawerUpdated}
+            onOpenWorkProofModal={(c) => setWorkProofTarget(c)}
+            onOpenVerifyModal={(c) => setVerifyTarget(c)}
+          />
 
-      <OfficerWorkProofModal
-        complaint={workProofTarget}
-        onClose={() => setWorkProofTarget(null)}
-        onSuccess={handleRefreshAll}
-      />
+          <OfficerWorkProofModal
+            complaint={workProofTarget}
+            onClose={() => setWorkProofTarget(null)}
+            onSuccess={handleRefreshAll}
+          />
 
-      <CitizenSupervisorVerifyModal
-        complaint={verifyTarget}
-        onClose={() => setVerifyTarget(null)}
-        onSuccess={handleRefreshAll}
-      />
+          <CitizenSupervisorVerifyModal
+            complaint={verifyTarget}
+            onClose={() => setVerifyTarget(null)}
+            onSuccess={handleRefreshAll}
+          />
+        </>
+      )}
     </div>
   );
 }

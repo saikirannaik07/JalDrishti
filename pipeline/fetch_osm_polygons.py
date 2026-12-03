@@ -186,7 +186,7 @@ def _fetch_overpass_json() -> dict[str, Any]:
                 resp = requests.post(
                     endpoint,
                     data={"data": OVERPASS_QUERY},
-                    headers={"User-Agent": "JalDrishti-Bengaluru-Pilot/1.0"},
+                    headers={"User-Agent": "HydroWatch-Bengaluru-Pilot/1.0"},
                     timeout=120,
                 )
                 resp.raise_for_status()

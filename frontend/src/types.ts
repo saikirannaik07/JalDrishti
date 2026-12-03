@@ -96,6 +96,12 @@ export interface AuditLogEntry {
   created_at: string;
 }
 
+export interface AICheckItem {
+  label: string;
+  passed: boolean;
+  detail: string;
+}
+
 export interface CitizenComplaint {
   id: number;
   lake_id: string;
@@ -126,6 +132,11 @@ export interface CitizenComplaint {
   proof_submitted_by: string | null;
   proof_submitted_at: string | null;
   auto_verified: boolean;
+  ai_verdict: "Verified" | "Needs Manual Review" | "Flagged Mismatch" | null;
+  ai_confidence: number | null;
+  ai_summary: string | null;
+  ai_checks: AICheckItem[];
+  ai_provider: string | null;
   verified_by_name: string | null;
   verified_by_role: string | null;
   verified_at: string | null;
@@ -137,9 +148,14 @@ export interface CitizenComplaint {
 export interface OfficerInspection {
   id: number;
   lake_id: string;
+  lake_name?: string;
   outcome: "Confirmed" | "False Alarm";
   officer_name: string;
   note: string;
+  ai_verdict: "Consistent" | "Needs Clarification" | "Contradicts Satellite Data" | null;
+  ai_confidence: number | null;
+  ai_summary: string | null;
+  ai_provider: string | null;
   inspected_at: string;
 }
 
@@ -169,6 +185,7 @@ export interface RoleDashboardResponse {
   sla_days: number;
   stats: Record<string, any>;
   complaints: CitizenComplaint[];
+  recent_inspections?: OfficerInspection[];
 }
 
 export interface LakesListResponse {

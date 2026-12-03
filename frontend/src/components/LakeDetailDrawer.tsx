@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { fetchLakeDetail, submitOfficerInspection, updateComplaintStatus } from "../api";
 import type { CitizenComplaint, LakeDetail, UserAccount } from "../types";
+import { AiVerificationCard } from "./AiVerificationCard";
 import { BeforeAfterViewer } from "./BeforeAfterViewer";
 import { LakeTrendChart } from "./LakeTrendChart";
 
@@ -134,9 +135,9 @@ export function LakeDetailDrawer({
               className={`score-badge-lg ${
                 lake.verification_status === "False Alarm"
                   ? "tier-slate"
-                  : lake.threat_score >= 50
+                  : lake.threat_score >= 24
                     ? "tier-red"
-                    : lake.threat_score >= 25
+                    : lake.threat_score >= 14
                       ? "tier-amber"
                       : "tier-emerald"
               }`}
@@ -394,6 +395,16 @@ export function LakeDetailDrawer({
                         Ticket #{c.id} · By {c.reporter_name} ·{" "}
                         {new Date(c.created_at).toLocaleString()}
                       </div>
+
+                      {c.ai_verdict && (
+                        <AiVerificationCard
+                          verdict={c.ai_verdict}
+                          confidence={c.ai_confidence}
+                          summary={c.ai_summary}
+                          provider={c.ai_provider}
+                          checks={c.ai_checks}
+                        />
+                      )}
                     </li>
                   );
                 })}
@@ -476,10 +487,21 @@ export function LakeDetailDrawer({
                   <h4>Inspection History</h4>
                   <ul className="history-list">
                     {lake.inspections.map((insp) => (
-                      <li key={insp.id}>
-                        <strong>{insp.outcome}</strong> by {insp.officer_name} ·{" "}
-                        <span>{new Date(insp.inspected_at).toLocaleDateString()}</span>
+                      <li key={insp.id} className="history-item-card">
+                        <div>
+                          <strong>{insp.outcome}</strong> by {insp.officer_name} ·{" "}
+                          <span>{new Date(insp.inspected_at).toLocaleDateString()}</span>
+                        </div>
                         <p>{insp.note}</p>
+                        {insp.ai_verdict && (
+                          <AiVerificationCard
+                            title="AI Satellite Consistency"
+                            verdict={insp.ai_verdict}
+                            confidence={insp.ai_confidence}
+                            summary={insp.ai_summary}
+                            provider={insp.ai_provider}
+                          />
+                        )}
                       </li>
                     ))}
                   </ul>

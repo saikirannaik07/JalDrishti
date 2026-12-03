@@ -1,10 +1,12 @@
-"""Flask API server for JalDrishti — Digital Waterbody Registry, Auth, SLA Routing & Verification."""
+"""Flask API server for HydroWatch — Digital Waterbody Registry, Auth, SLA Routing & Verification."""
 
 from __future__ import annotations
 
 import csv
 import io
+import re
 import uuid
+from datetime import datetime, timezone
 from functools import wraps
 from pathlib import Path
 from typing import Any, Callable
@@ -13,6 +15,7 @@ from flask import Flask, Response, g, jsonify, request, send_from_directory
 from flask_cors import CORS
 from PIL import Image
 
+from ai_verifier import verify_lake_inspection, verify_work_completion
 from db import (
     authenticate_user,
     create_complaint,
@@ -24,8 +27,8 @@ from db import (
     init_db,
     list_all_complaints,
     list_all_lakes_raw,
-    list_demo_accounts,
     list_lakes_enriched,
+    list_recent_inspections,
     parse_iso_utc,
     record_inspection,
     revoke_token,
@@ -154,15 +157,11 @@ def create_app() -> Flask:
 
     @app.get("/api/health")
     def health() -> Any:
-        return jsonify({"status": "ok", "service": "jaldrishti-backend", "sla_days": SLA_DAYS})
+        return jsonify({"status": "ok", "service": "hydrowatch-backend", "sla_days": SLA_DAYS})
 
     # -----------------------------------------------------------------------
     # Authentication Endpoints
     # -----------------------------------------------------------------------
-
-    @app.get("/api/auth/demo-accounts")
-    def api_demo_accounts() -> Any:
-        return jsonify({"accounts": list_demo_accounts()})
 
     @app.post("/api/auth/login")
     def api_login() -> Any:
@@ -213,7 +212,11 @@ def create_app() -> Flask:
         total_register_area_ha = round(sum(lk["register_area_ha"] for lk in lakes), 1)
         stormwater_retention_ml = round(total_open_water_ha * 15.0, 1)
 
-        critical_tier = sum(1 for lk in lakes if lk["threat_score"] >= 50.0)
+        critical_tier = sum(
+            1
+            for lk in lakes
+            if lk["threat_score"] >= 18.0 and lk["verification_status"] != "False Alarm"
+        )
         workload_reduction_pct = (
             round((1.0 - (critical_tier / total_lakes)) * 100.0, 1)
             if total_lakes > 0
@@ -321,7 +324,13 @@ def create_app() -> Flask:
                 "department_breakdown": dept_breakdown,
             }
             return jsonify(
-                {"role": role, "stats": stats, "complaints": complaints, "sla_days": SLA_DAYS}
+                {
+                    "role": role,
+                    "stats": stats,
+                    "complaints": complaints,
+                    "recent_inspections": list_recent_inspections(),
+                    "sla_days": SLA_DAYS,
+                }
             )
 
         # NGO public accountability dashboard
@@ -342,7 +351,7 @@ def create_app() -> Flask:
             "high_threat_unverified_lakes": sum(
                 1
                 for lk in lakes
-                if lk["threat_score"] >= 50.0 and lk["verification_status"] == "Unverified"
+                if lk["threat_score"] >= 18.0 and lk["verification_status"] == "Unverified"
             ),
             "resolved_count": sum(1 for c in complaints if c["status"] == "Resolved"),
         }
@@ -412,7 +421,7 @@ def create_app() -> Flask:
         return Response(
             buf.getvalue(),
             mimetype="text/csv",
-            headers={"Content-Disposition": "attachment; filename=jaldrishti_priority_queue.csv"},
+            headers={"Content-Disposition": "attachment; filename=hydrowatch_priority_queue.csv"},
         )
 
     # -----------------------------------------------------------------------
@@ -658,20 +667,39 @@ def create_app() -> Flask:
         # Automated Check 3: EXIF DateTimeOriginal (when present) >= original complaint created_at
         exif_dt = extract_exif_datetime(proof_bytes)
         if exif_dt is not None:
-            created_dt_naive = parse_iso_utc(complaint["created_at"]).replace(tzinfo=None)
-            if exif_dt < created_dt_naive:
+            # Standard EXIF DateTimeOriginal has no timezone; interpret in local timezone -> UTC
+            exif_dt_utc = exif_dt.astimezone().astimezone(timezone.utc)
+            created_dt_utc = parse_iso_utc(complaint["created_at"])
+            if exif_dt_utc < created_dt_utc:
                 return (
                     jsonify(
                         {
                             "error": "INVALID_TIMESTAMP",
                             "message": (
                                 f"Completion photo timestamp ({exif_dt.strftime('%Y-%m-%d %H:%M')}) "
-                                f"is earlier than the citizen complaint ({created_dt_naive.strftime('%Y-%m-%d %H:%M')})."
+                                f"is earlier than the citizen complaint."
                             ),
                         }
                     ),
                     422,
                 )
+
+        # Automated Check 4: AI Multimodal Verification (with safe offline Pillow fallback)
+        citizen_photo_bytes: bytes | None = None
+        if complaint.get("photo_filename"):
+            cit_path = UPLOADS_DIR / str(complaint["photo_filename"])
+            if cit_path.exists():
+                citizen_photo_bytes = cit_path.read_bytes()
+
+        ai_result = verify_work_completion(
+            category=complaint["category"],
+            citizen_note=complaint["note"],
+            officer_note=proof_note,
+            proof_photo_bytes=proof_bytes,
+            citizen_photo_bytes=citizen_photo_bytes,
+            lake_name=target_lake["name"],
+            proof_distance_m=dist_m,
+        )
 
         saved_proof_name = f"proof_{uuid.uuid4().hex}{ext}"
         (UPLOADS_DIR / saved_proof_name).write_bytes(proof_bytes)
@@ -685,6 +713,7 @@ def create_app() -> Flask:
             proof_note=proof_note,
             officer_name=user["name"],
             officer_dept=user["department"],
+            ai_result=ai_result,
         )
         return jsonify({"complaint": updated})
 
@@ -797,11 +826,28 @@ def create_app() -> Flask:
                 400,
             )
 
+        current_lake = get_lake_detail(lake_id)
+        if not current_lake:
+            return jsonify({"error": "NOT_FOUND", "message": f"Lake {lake_id} not found"}), 404
+
+        effective_note = note or f"Field verification logged as {outcome}."
+        ai_result = verify_lake_inspection(
+            lake_name=current_lake["name"],
+            outcome=outcome,
+            officer_note=effective_note,
+            water_loss_pct=current_lake["water_loss_pct"],
+            current_weed_pct=current_lake["current_weed_pct"],
+            ndbi_delta=current_lake["ndbi_delta"],
+            register_mismatch_pct=current_lake["register_mismatch_pct"],
+            open_complaints=current_lake["open_complaints"],
+        )
+
         updated = record_inspection(
             lake_id=lake_id,
             outcome=outcome,
             officer_name=officer_name,
-            note=note or f"Field verification logged as {outcome}.",
+            note=effective_note,
+            ai_result=ai_result,
         )
         if not updated:
             return jsonify({"error": "NOT_FOUND", "message": f"Lake {lake_id} not found"}), 404
@@ -822,7 +868,33 @@ def create_app() -> Flask:
 
     @app.get("/media/sample-evidence/<path:filename>")
     def serve_sample_evidence(filename: str) -> Any:
-        return send_from_directory(SAMPLE_EVIDENCE_DIR, filename)
+        target_path = SAMPLE_EVIDENCE_DIR / Path(filename).name
+        if not target_path.exists():
+            return jsonify({"error": "NOT_FOUND", "message": "Sample file not found"}), 404
+
+        after_samples = {
+            "varthur_weeds_after_geotagged.jpg",
+            "chikkabellandur_sewage_after_geotagged.jpg",
+            "bellandur_sewage_after_geotagged.jpg",
+        }
+        if target_path.name in after_samples:
+            raw = target_path.read_bytes()
+            now_dt_bytes = datetime.now().strftime("%Y:%m:%d %H:%M:%S").encode("ascii") + b"\x00"
+            head = raw[:1024]
+            updated_head = re.sub(
+                rb"\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}\x00",
+                now_dt_bytes,
+                head,
+                count=0,
+            )
+            resp = Response(updated_head + raw[1024:], mimetype="image/jpeg")
+            resp.headers["Content-Disposition"] = f'attachment; filename="{target_path.name}"'
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+
+        resp = send_from_directory(SAMPLE_EVIDENCE_DIR, target_path.name)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
 
     return app
 
