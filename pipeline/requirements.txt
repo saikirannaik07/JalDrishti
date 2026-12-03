@@ -1,0 +1,9 @@
+earthengine-api
+geopandas
+shapely
+rasterio
+pandas
+pillow
+requests
+pystac-client
+planetary-computer

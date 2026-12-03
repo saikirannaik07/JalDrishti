@@ -1,0 +1,23 @@
+# Secrets & credentials
+.env
+*.key
+*credentials*.json
+
+# Python virtual environments
+venv/
+.venv/
+backend/.venv/
+pipeline/.venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Node / Vite
+node_modules/
+frontend/dist/
+
+# Runtime database & uploads
+backend/registry.db
+backend/uploads/*
+!backend/uploads/.gitkeep

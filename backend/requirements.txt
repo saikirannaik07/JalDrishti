@@ -1,0 +1,6 @@
+flask
+flask-cors
+shapely
+exifread
+pillow
+gunicorn
